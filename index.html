@@ -208,9 +208,17 @@
     nav.tabs button{flex-direction:row;gap:8px;font-size:14px;padding:8px 6px}
     nav.tabs button .ico{font-size:15px}
   }
+  body.locked nav.tabs,
+  body.locked #totalChip,
+  body.locked #storageWarn,
+  body.locked section.view:not(#v-set),
+  body.locked #v-set > .card:nth-of-type(2){display:none !important}
+  body.locked #v-set{display:block !important}
+  body.locked{padding-bottom:24px}
+  body.locked .wrap{max-width:580px}
 </style>
 </head>
-<body>
+<body class="locked">
 <header class="top">
   <div class="wrap">
     <div>
@@ -2182,6 +2190,10 @@
     m.style.color = kind === 'err' ? 'var(--stop)' : (kind === 'ok' ? 'var(--done)' : '');
   }
   function renderSync(){
+    var wasLocked = document.body.classList.contains('locked');
+    var locked = !SYNC.auth.on;
+    document.body.classList.toggle('locked', locked);
+    if(wasLocked && !locked && curView === 'v-set') showView('v-add');
     var chip = $('#syncChip'), txt = $('#syncChipText');
     var label = SYNC.state === 'on' ? (SYNC.busy ? 'بيزامن…' : 'متصل')
               : SYNC.state === 'err' ? 'مشكلة'
