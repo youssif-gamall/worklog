@@ -537,6 +537,12 @@
     try{ localStorage.setItem(KEY, payload); }
     catch(e){ storageOK = false; showStorage(); return false; }
     showStorage();
+    var sig = projSig();
+    if(_projSig && sig !== _projSig){
+      _projSig = sig;
+      try{ localStorage.setItem('worklog.projts', String(Math.floor(Date.now() / 1000) * 1000)); }catch(e){}
+      if(SYNC.state === 'on') pushProjects().catch(function(){});
+    }
     return true;
   }
   function usedBytes(){
@@ -2128,6 +2134,92 @@
     }
   }
 
+  var _projSig = '';
+  function projSig(list){
+    return JSON.stringify((list || ST.projects).map(function(p){
+      return { n: String(p.name || '').trim(), c: Array.isArray(p.categories) ? p.categories.slice() : [] };
+    }));
+  }
+  async function pushProjects(){
+    if(SYNC.state !== 'on') return;
+    var uidv = SYNC.auth.uid || jwtSub(SYNC.auth.access);
+    if(!uidv) return;
+    var now = Math.floor(Date.now() / 1000) * 1000;
+    var body = {
+      user_id: uidv,
+      projects: ST.projects.map(function(p){ return { name: p.name, categories: (p.categories || []).slice() }; }),
+      updated_at: new Date(now).toISOString()
+    };
+    await sbJson('/rest/v1/worklog_projects', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Prefer': 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify([body])
+    });
+    try{
+      localStorage.setItem('worklog.projts', String(now));
+      localStorage.setItem('worklog.projsync', String(now));
+    }catch(e){}
+  }
+  async function syncProjects(){
+    var rows = await sbJson('/rest/v1/worklog_projects?select=projects,updated_at');
+    var row = Array.isArray(rows) && rows[0] ? rows[0] : null;
+    var cloud = (row && Array.isArray(row.projects)) ? row.projects : [];
+    var cloudTs = (row && row.updated_at) ? (Date.parse(row.updated_at) || 0) : 0;
+    var projSync = +(localStorage.getItem('worklog.projsync') || 0);
+    var localTs = +(localStorage.getItem('worklog.projts') || 0);
+    var before = projSig(), changed = false;
+
+    if(!projSync || !row){
+      cloud.forEach(function(cp){
+        if(!cp || !cp.name) return;
+        var ex = ST.projects.filter(function(x){ return x.name === cp.name; })[0];
+        var cCats = Array.isArray(cp.categories) ? cp.categories.map(function(c){ return String(c).trim(); }).filter(Boolean) : DEFAULT_CATS.slice();
+        if(!ex){
+          ST.projects.push({ id: uid(), name: String(cp.name).trim(), categories: cCats });
+        }else{
+          cCats.forEach(function(c){ if(ex.categories.indexOf(c) === -1) ex.categories.push(c); });
+        }
+      });
+      changed = projSig() !== before;
+      var cloudSig = projSig(cloud.filter(function(cp){ return cp && cp.name; }));
+      if(!row || projSig() !== cloudSig){
+        await pushProjects();
+      }else{
+        var ts = cloudTs || Math.floor(Date.now() / 1000) * 1000;
+        try{ localStorage.setItem('worklog.projts', String(ts)); localStorage.setItem('worklog.projsync', String(ts)); }catch(e){}
+      }
+      _projSig = projSig();
+      return changed;
+    }
+
+    if(localTs > cloudTs){
+      await pushProjects();
+      return false;
+    }
+
+    if(cloudTs > localTs){
+      var byName = {};
+      ST.projects.forEach(function(p){ byName[p.name] = p; });
+      var next = [], seen = {};
+      cloud.forEach(function(cp){
+        if(!cp || !cp.name || seen[cp.name]) return;
+        seen[cp.name] = 1;
+        var ex = byName[cp.name];
+        var cats = Array.isArray(cp.categories) ? cp.categories.map(function(c){ return String(c).trim(); }).filter(Boolean) : DEFAULT_CATS.slice();
+        next.push({ id: ex ? ex.id : uid(), name: String(cp.name).trim(), categories: cats });
+      });
+      ST.projects.forEach(function(p){
+        if(!seen[p.name] && ST.entries.some(function(e){ return e.projectId === p.id; })){
+          seen[p.name] = 1; next.push(p);
+        }
+      });
+      if(projSig(next) !== before){ ST.projects = next; changed = true; }
+      try{ localStorage.setItem('worklog.projts', String(cloudTs)); localStorage.setItem('worklog.projsync', String(cloudTs)); }catch(e){}
+      _projSig = projSig();
+      return changed;
+    }
+    return false;
+  }
   async function syncNow(silent){
     if(SYNC.state !== 'on' || SYNC.busy || !SYNC.url || !SYNC.key) return;
     SYNC.busy = true; renderSync();
@@ -2170,6 +2262,7 @@
         });
       }
       if(payload.length){ SYNC.pending = []; }
+      try{ if(await syncProjects()) changed = true; }catch(e){}
       await signAllFiles();
       queueAllUploads();
       SYNC.lastSync = Date.now(); saveSync();
@@ -2318,6 +2411,7 @@
     var migrated = false;
     try{ migrated = !localStorage.getItem(KEY) && !!localStorage.getItem(OLDKEY); }catch(e){}
     ST = readStore();
+    _projSig = projSig();
     if(migrated){ save(); }
     F.day = todayISO(); F.month = F.day.slice(0, 7); F.year = F.day.slice(0, 4);
     var ws = weekStart(new Date());
