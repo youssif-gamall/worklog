@@ -219,9 +219,11 @@
   @media print{
     #printArea{-webkit-print-color-adjust:exact;print-color-adjust:exact}
     #printArea .ai-warn{border:1px solid #b4463f;background:#fdf1f1;padding:8px 10px;margin:8px 0 12px;font-size:10pt}
-    #printArea .ai-card{border:1.5px solid #222;border-radius:6px;margin:0 0 14px;overflow:hidden;page-break-inside:auto}
-    #printArea .ai-head{background:#e3f2ef;color:#0b4f49;padding:6px 10px;border-bottom:1px solid #999;font-weight:700;font-size:10.5pt;page-break-after:avoid}
-    #printArea .ai-body{padding:8px 10px;font-size:11pt;page-break-after:avoid;overflow-wrap:anywhere;word-break:break-word}
+    #printArea .ai-card{border:1.5px solid #222;border-radius:6px;margin:0 0 14px;page-break-inside:auto;break-inside:auto}
+    #printArea .ai-top{page-break-inside:avoid;break-inside:avoid;page-break-after:avoid;break-after:avoid}
+    #printArea .ai-head{background:#e3f2ef;color:#0b4f49;padding:6px 10px;border-bottom:1px solid #999;border-radius:4px 4px 0 0;font-weight:700;font-size:10.5pt}
+    #printArea .ai-body{padding:8px 10px;font-size:11pt;overflow-wrap:anywhere;word-break:break-word}
+    #printArea .ai-link{color:#0d6b63;direction:ltr;unicode-bidi:isolate;text-decoration:underline;overflow-wrap:anywhere}
     #printArea .ai-att{margin:6px 10px 10px;padding-top:6px;border-top:1px dashed #aaa;page-break-inside:avoid}
     #printArea .ai-att-title{font-size:9.5pt;font-weight:700;color:#333;margin-bottom:4px}
     #printArea .ai-img{display:block;max-width:100%;max-height:205mm;width:auto;height:auto;margin:4px auto;border:1px solid #ccc}
@@ -1574,15 +1576,23 @@
     var cardsHtml = '', indexRows = '', extFiles = [];
     for(var i = 0; i < ordered.length; i++){
       var e = ordered[i], num = pad(i + 1), pName = projectName(e.projectId), catName = e.category || 'بدون كاتيجوري';
-      var attCount = (e.img ? 1 : 0) + (e.files ? e.files.length : 0);
+      var filesCount = (e.img ? 1 : 0) + (e.files ? e.files.length : 0);
+      var linksCount = (((e.note || '') + ' ' + (e.task || '')).match(/https?:\/\/[^\s<]+/gi) || []).length;
+      var attParts = [];
+      if(filesCount) attParts.push(filesCount + ' ملف');
+      if(linksCount) attParts.push(linksCount + ' رابط');
+      var attLabel = attParts.length ? attParts.join(' + ') : '0';
       indexRows += '<tr><td>#' + num + '</td><td>' + esc(e.date) + '</td><td>' + esc(pName) + '</td><td>' + esc(catName) +
-                   '</td><td>' + esc(clean(e.task)) + '</td><td>' + esc(e.status) + '</td><td>' + attCount + '</td></tr>';
+                   '</td><td>' + esc(clean(e.task)) + '</td><td>' + esc(e.status) + '</td><td>' + attLabel + '</td></tr>';
 
-      var card = '<div class="ai-card">' +
+      var noteTxt = (e.note || '').trim();
+      var taskHtml = esc(e.task).replace(/(https?:\/\/[^\s<]+)/gi, '<a class="ai-link" href="$1" dir="ltr">$1</a>').replace(/\n/g, '<br>');
+      var noteHtml = noteTxt ? '<div style="margin-top:4px"><b>ملاحظات / رابط:</b> ' +
+        esc(noteTxt).replace(/(https?:\/\/[^\s<]+)/gi, '<a class="ai-link" href="$1" dir="ltr">$1</a>') + '</div>' : '';
+      var card = '<div class="ai-card"><div class="ai-top">' +
         '<div class="ai-head">بند #' + num + ' | المشروع: ' + esc(pName) + ' | الكاتيجوري: ' + esc(catName) +
         ' | التاريخ: ' + esc(e.date) + ' (' + esc(wd(e.date)) + ') | الحالة: [' + esc(e.status) + ']</div>' +
-        '<div class="ai-body"><div><b>المهمة:</b> ' + esc(e.task).replace(/\n/g, '<br>') + '</div>' +
-        ((e.note || '').trim() ? '<div style="margin-top:4px"><b>ملاحظات / رابط:</b> ' + esc(e.note) + '</div>' : '') + '</div>';
+        '<div class="ai-body"><div><b>المهمة:</b> ' + taskHtml + '</div>' + noteHtml + '</div></div>';
 
       var attIdx = 0;
       if(e.img){
@@ -1656,7 +1666,7 @@
       head += '<div class="ai-warn"><b>تنبيه — ملفات خارجية غير مدمجة (أرفقها بجانب هذا الـ PDF إذا أردت تحليلها):</b><br>' +
               extFiles.map(function(x){ return '• ' + esc(x); }).join('<br>') + '</div>';
     }
-    head += '<h2>فهرس البنود</h2><table><thead><tr><th>البند</th><th>التاريخ</th><th>المشروع</th><th>الكاتيجوري</th><th>المهمة</th><th>الحالة</th><th>المرفقات</th></tr></thead><tbody>' +
+    head += '<h2>فهرس البنود</h2><table><thead><tr><th>البند</th><th>التاريخ</th><th>المشروع</th><th>الكاتيجوري</th><th>المهمة</th><th>الحالة</th><th>المرفقات والروابط</th></tr></thead><tbody>' +
             indexRows + '</tbody></table><h2>تفاصيل البنود ومرفقاتها</h2>';
 
     $('#printArea').innerHTML = head + cardsHtml;
