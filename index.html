@@ -995,15 +995,18 @@
       return '<div class="pchip" data-pid="' + f.id + '">' + vis +
         '<span class="nm" title="' + esc(f.name) + '">' + esc(f.name) + '</span>' +
         '<span class="sz">' + fmtSize(f.size) + '</span>' +
-        (f.keep ? '' : '<button type="button" class="x" data-prem="' + f.id + '" title="شيل">✕</button>') +
+        '<button type="button" class="x" data-prem="' + f.id + '" title="شيل">✕</button>' +
         '</div>';
     }).join('');
   }
   function removePicked(id){
     PICK = PICK.filter(function(f){
       if(f.id !== id) return true;
+      if(f.keep && f.meta){
+        if(!confirm('تحذف المرفق "' + f.meta.name + '" نهائياً من السحابة؟')) return true;
+        removeExistingFile(f.meta);
+      }
       if(f.url){ try{ URL.revokeObjectURL(f.url); }catch(e){} }
-      if(f.keep && f.meta){ removeExistingFile(f.meta); }
       return false;
     });
     renderPicked();
@@ -1013,6 +1016,7 @@
     if(e && e.files){
       e.files = e.files.filter(function(x){ return x.id !== meta.id; });
       e.updatedAt = Date.now(); save();
+      if(SYNC.state === 'on') pushRow(e).catch(function(){});
     }
     blobDel(meta.id);
     if(meta.path){ deleteObject(meta.path); }
@@ -1147,7 +1151,7 @@
       };
       xhr.onload = async function(){
         if(xhr.status >= 200 && xhr.status < 300){
-          f.path = path; f.status = 'done'; f.progress = 100; f.err = ''; save();
+          f.path = path; f.status = 'done'; f.progress = 100; f.err = ''; e.updatedAt = Date.now(); save();
           try{ delete MEMBLOBS[f.id]; }catch(eM){}
           try{ await signFile(path); }catch(err3){}
           paintFile(entryId, fileId);
@@ -1771,13 +1775,15 @@
   }
   function deleteProject(id){
     var p = project(id); if(!p) return;
-    var n = ST.entries.filter(function(e){ return e.projectId === id; }).length;
+    var removed = ST.entries.filter(function(e){ return e.projectId === id; });
+    var n = removed.length;
     var msg = n ? 'تحذف المشروع "' + p.name + '" وكل سطوره (' + n + ' سطر)؟' : 'تحذف المشروع "' + p.name + '"؟';
     if(!confirm(msg)) return;
     ST.projects = ST.projects.filter(function(x){ return x.id !== id; });
     ST.entries = ST.entries.filter(function(e){ return e.projectId !== id; });
     if(F.projectId === id) F.projectId = '';
     save(); renderAll(); toast('المشروع اتحذف');
+    removed.forEach(function(e){ deleteRemote(e.id, e); });
   }
   function addCategory(pid, name){
     var p = project(pid); if(!p) return false;
@@ -2397,7 +2403,7 @@
     var e = entry || entryById(id);
     var paths = [];
     if(e && e.img && String(e.img.d).indexOf('sb:') === 0) paths.push(String(e.img.d).slice(3));
-    if(e) (e.files || []).forEach(function(f){ if(f.path) paths.push(f.path); if(!f.path) blobDel(f.id); });
+    if(e) (e.files || []).forEach(function(f){ if(f.path) paths.push(f.path); blobDel(f.id); });
     try{
       await sbJson('/rest/v1/worklog_entries?id=eq.' + encodeURIComponent(id), { method: 'DELETE' });
       for(var i = 0; i < paths.length; i++){ await deleteObject(paths[i]); }
@@ -2515,6 +2521,7 @@
         else if((e.updatedAt || 0) > (cur.updatedAt || 0)){
           cur.date = e.date; cur.projectId = e.projectId; cur.category = e.category; cur.task = e.task;
           cur.status = e.status; cur.note = e.note; if(e.img) cur.img = e.img;
+          cur.files = e.files || [];
           cur.updatedAt = e.updatedAt; changed = true;
         }
       });
