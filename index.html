@@ -216,6 +216,17 @@
   body.locked #v-set{display:block !important}
   body.locked{padding-bottom:24px}
   body.locked .wrap{max-width:580px}
+  @media print{
+    #printArea{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    #printArea .ai-warn{border:1px solid #b4463f;background:#fdf1f1;padding:8px 10px;margin:8px 0 12px;font-size:10pt}
+    #printArea .ai-card{border:1.5px solid #222;border-radius:6px;margin:0 0 14px;overflow:hidden;page-break-inside:auto}
+    #printArea .ai-head{background:#e3f2ef;color:#0b4f49;padding:6px 10px;border-bottom:1px solid #999;font-weight:700;font-size:10.5pt;page-break-after:avoid}
+    #printArea .ai-body{padding:8px 10px;font-size:11pt;page-break-after:avoid}
+    #printArea .ai-att{margin:6px 10px 10px;padding-top:6px;border-top:1px dashed #aaa;page-break-inside:avoid}
+    #printArea .ai-att-title{font-size:9.5pt;font-weight:700;color:#333;margin-bottom:4px}
+    #printArea .ai-img{display:block;max-width:100%;max-height:205mm;width:auto;height:auto;margin:4px auto;border:1px solid #ccc}
+    #printArea .ai-pre{background:#f7f7f7;border:1px solid #ccc;padding:6px;font-size:8.5pt;white-space:pre-wrap;word-break:break-word;margin:4px 0}
+  }
 </style>
 </head>
 <body class="locked">
@@ -358,6 +369,7 @@
         <button type="button" class="btn" id="xCsv">ملف CSV</button>
         <button type="button" class="btn" id="xCopy">انسخ الملخص</button>
         <button type="button" class="btn primary" id="xZip">حزمة كاملة للـ AI (ZIP)</button>
+        <button type="button" class="btn primary" id="xAiPdf">ملف PDF واحد شامل للـ AI</button>
       </div>
       <div class="hint">التصدير بيطلع نفس الفلتر اللي فوق بالظبط: المشروع والكاتيجوري والحالة والفترة والبحث. الملخص مرتب وجاهز تلصقه في أي أداة AI.</div>
       <div class="field" style="margin-top:12px">
@@ -1515,6 +1527,152 @@
     setTimeout(function(){ URL.revokeObjectURL(url); a.remove(); }, 1500);
     toast(missed ? ('الحزمة نزلت (' + (items.length - 1) + ' مرفق، وتعذّر تحميل ' + missed + ')') : ('الحزمة نزلت مع ' + (items.length - 1) + ' مرفق'));
   }
+  var PRINT_URLS = [], _pdfJsReady = null;
+  function isPdfFile(type, name){
+    return /pdf/i.test(String(type || '')) || /\.pdf$/i.test(String(name || ''));
+  }
+  function isTextFile(type, name){
+    return /^text\/|application\/(json|csv)/i.test(String(type || '')) || /\.(txt|md|csv|json|xml|log)$/i.test(String(name || ''));
+  }
+  function loadPdfJs(){
+    if(window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    if(_pdfJsReady) return _pdfJsReady;
+    _pdfJsReady = new Promise(function(res, rej){
+      var s = document.createElement('script');
+      s.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+      s.onload = function(){
+        if(window.pdfjsLib){
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+          res(window.pdfjsLib);
+        }else rej(new Error('pdfjs'));
+      };
+      s.onerror = function(){ _pdfJsReady = null; rej(new Error('net')); };
+      document.head.appendChild(s);
+    });
+    return _pdfJsReady;
+  }
+  async function exportAiPdf(){
+    var sel = currentSelection(), list = select(sel);
+    if(!list.length){ toast('مفيش سطور في الفترة المختارة'); return; }
+    toast('بجهز ملف الـ PDF الشامل وبدمج الصور والملفات…');
+    PRINT_URLS.forEach(function(u){ try{ URL.revokeObjectURL(u); }catch(e){} });
+    PRINT_URLS = [];
+
+    var ordered = [], t = groupTree(list);
+    t.order.forEach(function(pid){
+      t.map[pid].cats.forEach(function(cat){
+        t.map[pid].byCat[cat].slice().sort(function(a,b){
+          return a.date < b.date ? -1 : (a.date > b.date ? 1 : 0);
+        }).forEach(function(e){ ordered.push(e); });
+      });
+    });
+
+    var hasPdf = ordered.some(function(e){ return (e.files || []).some(function(f){ return isPdfFile(f.type, f.name); }); });
+    var pdfjs = null;
+    if(hasPdf){ try{ pdfjs = await loadPdfJs(); }catch(err){} }
+
+    var cardsHtml = '', indexRows = '', extFiles = [];
+    for(var i = 0; i < ordered.length; i++){
+      var e = ordered[i], num = pad(i + 1), pName = projectName(e.projectId), catName = e.category || 'بدون كاتيجوري';
+      var attCount = (e.img ? 1 : 0) + (e.files ? e.files.length : 0);
+      indexRows += '<tr><td>#' + num + '</td><td>' + esc(e.date) + '</td><td>' + esc(pName) + '</td><td>' + esc(catName) +
+                   '</td><td>' + esc(clean(e.task)) + '</td><td>' + esc(e.status) + '</td><td>' + attCount + '</td></tr>';
+
+      var card = '<div class="ai-card">' +
+        '<div class="ai-head">بند #' + num + ' | المشروع: ' + esc(pName) + ' | الكاتيجوري: ' + esc(catName) +
+        ' | التاريخ: ' + esc(e.date) + ' (' + esc(wd(e.date)) + ') | الحالة: [' + esc(e.status) + ']</div>' +
+        '<div class="ai-body"><div><b>المهمة:</b> ' + esc(e.task).replace(/\n/g, '<br>') + '</div>' +
+        ((e.note || '').trim() ? '<div style="margin-top:4px"><b>ملاحظات / رابط:</b> ' + esc(e.note) + '</div>' : '') + '</div>';
+
+      var attIdx = 0;
+      if(e.img){
+        attIdx++;
+        var isrc = imgSrc(e);
+        if(!isrc && String(e.img.d || '').indexOf('sb:') === 0){
+          try{ isrc = await signFile(String(e.img.d).slice(3)); }catch(err1){}
+        }
+        if(isrc){
+          card += '<div class="ai-att"><div class="ai-att-title">مرفق #' + attIdx + ' (صورة): سكرين شوت</div>' +
+                  '<img class="ai-img" src="' + isrc + '" alt=""></div>';
+        }
+      }
+      var fl = e.files || [];
+      for(var j = 0; j < fl.length; j++){
+        var f = fl[j]; attIdx++;
+        if(isImg(f.type, f.name)){
+          try{
+            var ib = await fetchAttachBlob(f);
+            if(ib){
+              var iu = URL.createObjectURL(ib); PRINT_URLS.push(iu);
+              card += '<div class="ai-att"><div class="ai-att-title">مرفق #' + attIdx + ' (صورة): ' + esc(f.name) + '</div>' +
+                      '<img class="ai-img" src="' + iu + '" alt=""></div>';
+            }else extFiles.push('بند #' + num + ' (' + pName + '): ' + f.name);
+          }catch(err2){ extFiles.push('بند #' + num + ' (' + pName + '): ' + f.name); }
+        }else if(isPdfFile(f.type, f.name) && pdfjs){
+          try{
+            var pb = await fetchAttachBlob(f);
+            if(pb){
+              toast('بدمج ملف PDF: ' + f.name);
+              var pdf = await pdfjs.getDocument({ data: new Uint8Array(await pb.arrayBuffer()) }).promise;
+              for(var p = 1; p <= pdf.numPages; p++){
+                var page = await pdf.getPage(p), vp = page.getViewport({ scale: 1.5 });
+                var cv = document.createElement('canvas');
+                cv.width = vp.width; cv.height = vp.height;
+                await page.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+                card += '<div class="ai-att"><div class="ai-att-title">مرفق #' + attIdx + ' (PDF — صفحة ' + p + ' من ' + pdf.numPages + '): ' + esc(f.name) + '</div>' +
+                        '<img class="ai-img" src="' + cv.toDataURL('image/jpeg', 0.85) + '" alt=""></div>';
+              }
+            }else extFiles.push('بند #' + num + ' (' + pName + '): ' + f.name);
+          }catch(err3){
+            extFiles.push('بند #' + num + ' (' + pName + '): ' + f.name);
+            card += '<div class="ai-att"><div class="ai-att-title">مرفق #' + attIdx + ' (ملف خارجي لم يُدمج): ' + esc(f.name) + '</div></div>';
+          }
+        }else if(isTextFile(f.type, f.name)){
+          try{
+            var tb = await fetchAttachBlob(f);
+            if(tb){
+              var txt = await tb.text();
+              if(txt.length > 25000) txt = txt.slice(0, 25000) + '\n... [تم اختصار باقي الملف لطوله]';
+              card += '<div class="ai-att"><div class="ai-att-title">مرفق #' + attIdx + ' (ملف نصي/جدول): ' + esc(f.name) + '</div>' +
+                      '<pre class="ai-pre">' + esc(txt) + '</pre></div>';
+            }else extFiles.push('بند #' + num + ' (' + pName + '): ' + f.name);
+          }catch(err4){ extFiles.push('بند #' + num + ' (' + pName + '): ' + f.name); }
+        }else{
+          extFiles.push('بند #' + num + ' (' + pName + '): ' + f.name);
+          card += '<div class="ai-att"><div class="ai-att-title">مرفق #' + attIdx + ' (ملف خارجي — أرفقه بجانب هذا الـ PDF عند الحاجة): ' + esc(f.name) + '</div></div>';
+        }
+      }
+      card += '</div>';
+      cardsHtml += card;
+    }
+
+    var c = counts(ordered);
+    var head = '<h1>ملف سجل الشغل الشامل (جاهز للتحليل بالـ AI)</h1>' +
+      '<div class="meta">الفترة: ' + esc(rangeLabel(sel.from, sel.to)) +
+      ' · المشروع: ' + esc(sel.projectId ? projectName(sel.projectId) : 'كل المشاريع') +
+      ' · الكاتيجوري: ' + esc(sel.category || 'كل الكاتيجوري') +
+      ' · إجمالي البنود: ' + c.all + ' (تم: ' + c['تم'] + ' · شغال عليه: ' + c['شغال عليه'] + ' · متوقف: ' + c['متوقف'] + ')</div>';
+    if(extFiles.length){
+      head += '<div class="ai-warn"><b>تنبيه — ملفات خارجية غير مدمجة (أرفقها بجانب هذا الـ PDF إذا أردت تحليلها):</b><br>' +
+              extFiles.map(function(x){ return '• ' + esc(x); }).join('<br>') + '</div>';
+    }
+    head += '<h2>فهرس البنود</h2><table><thead><tr><th>البند</th><th>التاريخ</th><th>المشروع</th><th>الكاتيجوري</th><th>المهمة</th><th>الحالة</th><th>المرفقات</th></tr></thead><tbody>' +
+            indexRows + '</tbody></table><h2>تفاصيل البنود ومرفقاتها</h2>';
+
+    $('#printArea').innerHTML = head + cardsHtml;
+    var imgs = Array.prototype.slice.call($('#printArea').querySelectorAll('img'));
+    await Promise.all(imgs.map(function(im){
+      if(im.complete) return Promise.resolve();
+      return new Promise(function(res){ im.onload = res; im.onerror = res; });
+    }));
+    var oldTitle = document.title;
+    document.title = 'worklog-ai_' + (sel.from || 'all') + '_' + (sel.to || 'all');
+    window.addEventListener('afterprint', function restore(){
+      document.title = oldTitle;
+      window.removeEventListener('afterprint', restore);
+    });
+    setTimeout(function(){ window.print(); }, 200);
+  }
   function copyText(text){
     function fallback(){
       var ta = document.createElement('textarea');
@@ -1843,6 +2001,7 @@
     });
     $('#xCopy').addEventListener('click', function(){ copyText(buildMarkdown(currentSelection())); });
     $('#xZip').addEventListener('click', exportZipPack);
+    $('#xAiPdf').addEventListener('click', exportAiPdf);
 
     $('#bExport').addEventListener('click', async function(){
       var onlyLocal = [];
