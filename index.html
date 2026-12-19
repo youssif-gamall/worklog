@@ -229,6 +229,26 @@
     #printArea .ai-img{display:block;max-width:100%;max-height:205mm;width:auto;height:auto;margin:4px auto;border:1px solid #ccc}
     #printArea .ai-pre{background:#f7f7f7;border:1px solid #ccc;padding:6px;font-size:8.5pt;white-space:pre-wrap;word-break:break-word;margin:4px 0}
   }
+  .msel{position:relative}
+  .msel-btn{
+    width:100%;font:inherit;font-size:15px;color:var(--ink);background:#fff;
+    border:1px solid var(--line);border-radius:10px;padding:10px 11px 10px 30px;min-height:44px;
+    text-align:right;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+    background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);
+    background-position:calc(0% + 16px) 20px,calc(0% + 21px) 20px;background-size:5px 5px,5px 5px;background-repeat:no-repeat;
+  }
+  .msel-menu{
+    position:absolute;top:calc(100% + 4px);right:0;width:max(100%,240px);max-width:calc(100vw - 36px);z-index:60;
+    background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 26px rgba(16,40,36,.16);padding:8px;
+  }
+  .msel-top{display:flex;gap:6px;align-items:center;margin-bottom:6px}
+  .msel-top .msel-q{min-height:34px;padding:6px 9px;font-size:13.5px;flex:1}
+  .msel-top button{flex:0 0 auto;background:var(--accent-soft);color:var(--accent);border:0;border-radius:8px;padding:6px 9px;font:inherit;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap}
+  .msel-list{max-height:220px;overflow-y:auto;display:flex;flex-direction:column;gap:2px}
+  .msel-opt{display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:8px;cursor:pointer;font-size:14px;user-select:none}
+  .msel-opt:hover{background:#f1f4f3}
+  .msel-opt input{width:17px;height:17px;accent-color:var(--accent);margin:0;flex:0 0 auto;cursor:pointer}
+  .msel-opt span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style>
 </head>
 <body class="locked">
@@ -468,7 +488,7 @@
   var KEY = 'worklog.v2', OLDKEY = 'worklog.v1', SOFT_LIMIT = 5 * 1024 * 1024;
   var DEFAULT_CATS = ['تكنيكال','أون بيدج','محتوى','تصميم'];
   var ST = { projects: [], entries: [] };
-  var F = { projectId:'', category:'', status:'', text:'', mode:'month', day:'', month:'', year:'', from:'', to:'' };
+  var F = { projectIds:[], category:'', status:'', text:'', mode:'month', day:'', month:'', year:'', from:'', to:'' };
   var storageOK = true, editingId = null, weekOffset = 0, curView = 'v-add';
   var $ = function(s){ return document.querySelector(s); };
   var $$ = function(s){ return Array.prototype.slice.call(document.querySelectorAll(s)); };
@@ -642,15 +662,22 @@
   }
   function currentSelection(){
     var r = currentRange();
-    return { projectId: F.projectId, category: F.category, status: F.status, text: F.text, from: r.from, to: r.to };
+    return { projectIds: F.projectIds.slice(), category: F.category, status: F.status, text: F.text, from: r.from, to: r.to };
   }
   function projectName(id){ var p = ST.projects.filter(function(x){ return x.id === id; })[0]; return p ? p.name : '—'; }
   function project(id){ return ST.projects.filter(function(x){ return x.id === id; })[0] || null; }
+  function projectsLabel(ids, full){
+    ids = Array.isArray(ids) ? ids.filter(function(id){ return !!project(id); }) : [];
+    if(!ids.length) return 'كل المشاريع';
+    if(full || ids.length <= 2) return ids.map(projectName).join('، ');
+    return ids.length + ' مشاريع مختارة';
+  }
   function select(o){
     o = o || {};
     var q = (o.text || '').trim().toLowerCase();
+    var pids = Array.isArray(o.projectIds) ? o.projectIds : (o.projectId ? [o.projectId] : []);
     return ST.entries.filter(function(e){
-      if(o.projectId && e.projectId !== o.projectId) return false;
+      if(pids.length && pids.indexOf(e.projectId) === -1) return false;
       if(o.category && e.category !== o.category) return false;
       if(o.status && e.status !== o.status) return false;
       if(o.from && e.date < o.from) return false;
@@ -691,7 +718,14 @@
     return out;
   }
   function catOptions(){
-    if(F.projectId){ var p = project(F.projectId); return p ? (p.categories || []).slice() : []; }
+    if(F.projectIds && F.projectIds.length){
+      var seen = {}, out = [];
+      F.projectIds.forEach(function(id){
+        var p = project(id);
+        if(p) (p.categories || []).forEach(function(c){ if(!seen[c]){ seen[c] = 1; out.push(c); } });
+      });
+      return out;
+    }
     return allCategories();
   }
 
@@ -699,7 +733,14 @@
   function filterBlockHTML(){
     return '' +
       '<div class="toolbar">' +
-        '<div><label class="f">المشروع</label><select data-f="projectId"></select></div>' +
+        '<div class="msel" data-msel="projects"><label class="f">المشروع</label>' +
+          '<button type="button" class="msel-btn" data-msel-toggle="1">كل المشاريع</button>' +
+          '<div class="msel-menu" hidden>' +
+            '<div class="msel-top"><input type="search" class="msel-q" placeholder="ابحث عن مشروع...">' +
+              '<button type="button" data-msel-clear="1">الكل</button></div>' +
+            '<div class="msel-list"></div>' +
+          '</div>' +
+        '</div>' +
         '<div><label class="f">الكاتيجوري</label><select data-f="category"></select></div>' +
       '</div>' +
       '<div class="toolbar">' +
@@ -741,16 +782,28 @@
     syncFilters();
   }
   function syncFilters(){
+    F.projectIds = (F.projectIds || []).filter(function(id){ return ST.projects.some(function(p){ return p.id === id; }); });
+    var ps = ST.projects.map(function(p){ return p.id + ':' + p.name; }).join('|');
+    $$('[data-msel="projects"]').forEach(function(box){
+      var btn = box.querySelector('.msel-btn');
+      if(btn) btn.textContent = projectsLabel(F.projectIds, false);
+      var list = box.querySelector('.msel-list');
+      if(list){
+        if(list.getAttribute('data-sig') !== ps){
+          list.setAttribute('data-sig', ps);
+          list.innerHTML = ST.projects.length ? ST.projects.map(function(p){
+            return '<label class="msel-opt" data-name="' + esc(p.name.toLowerCase()) + '"><input type="checkbox" data-mp="1" value="' + esc(p.id) + '"><span>' + esc(p.name) + '</span></label>';
+          }).join('') : '<div class="hint" style="padding:6px">مفيش مشاريع</div>';
+        }
+        Array.prototype.slice.call(list.querySelectorAll('input[data-mp]')).forEach(function(inp){
+          inp.checked = F.projectIds.indexOf(inp.value) > -1;
+        });
+      }
+    });
     $$('[data-f]').forEach(function(el){
       var k = el.getAttribute('data-f');
       if(el.tagName === 'SELECT'){
-        if(k === 'projectId'){
-          el.innerHTML = '<option value="">كل المشاريع</option>' + ST.projects.map(function(p){
-            return '<option value="' + esc(p.id) + '">' + esc(p.name) + '</option>';
-          }).join('');
-          el.value = ST.projects.some(function(p){ return p.id === F.projectId; }) ? F.projectId : '';
-          if(el.value !== F.projectId) F.projectId = el.value;
-        }else if(k === 'category'){
+        if(k === 'category'){
           var cats = catOptions();
           el.innerHTML = '<option value="">كل الكاتيجوري</option>' + cats.map(function(c){
             return '<option value="' + esc(c) + '">' + esc(c) + '</option>';
@@ -1326,7 +1379,7 @@
     var list = select(sel);
     var c = counts(list);
     var h = '<div class="ph">' + esc(rangeLabel(sel.from, sel.to)) +
-      ' · ' + esc(sel.projectId ? projectName(sel.projectId) : 'كل المشاريع') +
+      ' · ' + esc(projectsLabel(sel.projectIds, true)) +
       ' · ' + esc(sel.category || 'كل الكاتيجوري') + ' · ' + c.all + ' سطر</div>';
     if(!list.length) return h + '<div style="color:var(--muted)">مفيش سطور بالفترة والفلاتر دي.</div>';
     var t = groupTree(list);
@@ -1384,7 +1437,7 @@
     sel = sel || currentSelection();
     var list = select(sel), c = counts(list);
     var out = '# سجل الشغل — ' + rangeLabel(sel.from, sel.to) + '\n\n';
-    out += '- المشروع: ' + (sel.projectId ? projectName(sel.projectId) : 'كل المشاريع') + '\n';
+    out += '- المشروع: ' + projectsLabel(sel.projectIds, true) + '\n';
     out += '- الكاتيجوري: ' + (sel.category || 'كل الكاتيجوري') + '\n';
     out += '- الحالة: ' + (sel.status || 'كل الحالات') + '\n';
     if((sel.text || '').trim()) out += '- البحث: ' + sel.text.trim() + '\n';
@@ -1663,7 +1716,7 @@
     var c = counts(ordered);
     var head = '<h1>ملف سجل الشغل الشامل (جاهز للتحليل بالـ AI)</h1>' +
       '<div class="meta">الفترة: ' + esc(rangeLabel(sel.from, sel.to)) +
-      ' · المشروع: ' + esc(sel.projectId ? projectName(sel.projectId) : 'كل المشاريع') +
+      ' · المشروع: ' + esc(projectsLabel(sel.projectIds, true)) +
       ' · الكاتيجوري: ' + esc(sel.category || 'كل الكاتيجوري') +
       ' · إجمالي البنود: ' + c.all + ' (تم: ' + c['تم'] + ' · شغال عليه: ' + c['شغال عليه'] + ' · متوقف: ' + c['متوقف'] + ')</div>';
     if(extFiles.length){
@@ -1735,7 +1788,7 @@
     var sel = currentSelection();
     var list = select(sel), c = counts(list);
     var bits = [rangeLabel(sel.from, sel.to)];
-    if(sel.projectId) bits.push(projectName(sel.projectId));
+    if(sel.projectIds && sel.projectIds.length) bits.push(projectsLabel(sel.projectIds, true));
     if(sel.category) bits.push(sel.category);
     if(sel.status) bits.push(sel.status);
     if((sel.text || '').trim()) bits.push('بحث: ' + sel.text.trim());
@@ -1781,7 +1834,7 @@
     if(!confirm(msg)) return;
     ST.projects = ST.projects.filter(function(x){ return x.id !== id; });
     ST.entries = ST.entries.filter(function(e){ return e.projectId !== id; });
-    if(F.projectId === id) F.projectId = '';
+    F.projectIds = F.projectIds.filter(function(x){ return x !== id; });
     save(); renderAll(); toast('المشروع اتحذف');
     removed.forEach(function(e){ deleteRemote(e.id, e); });
   }
@@ -1840,10 +1893,15 @@
     document.addEventListener('change', function(ev){
       var el = ev.target;
       if(!el || !el.getAttribute) return;
+      if(el.getAttribute('data-mp')){
+        var pid = el.value;
+        if(el.checked){ if(F.projectIds.indexOf(pid) === -1) F.projectIds.push(pid); }
+        else F.projectIds = F.projectIds.filter(function(x){ return x !== pid; });
+        syncFilters(); rerender(); return;
+      }
       var k = el.getAttribute('data-f');
       if(!k) return;
-      if(k === 'projectId'){ F.projectId = el.value; F.category = ''; }
-      else if(k === 'mode'){
+      if(k === 'mode'){
         F.mode = el.value;
         if(F.mode === 'day' && !F.day) F.day = todayISO();
         if(F.mode === 'month' && !F.month) F.month = todayISO().slice(0,7);
@@ -1854,11 +1912,42 @@
     });
     document.addEventListener('input', function(ev){
       var el = ev.target;
+      if(el && el.classList && el.classList.contains('msel-q')){
+        var q = el.value.trim().toLowerCase();
+        var box = el.closest('[data-msel="projects"]');
+        if(box){
+          Array.prototype.slice.call(box.querySelectorAll('.msel-opt')).forEach(function(opt){
+            opt.hidden = !!(q && opt.getAttribute('data-name').indexOf(q) === -1);
+          });
+        }
+        return;
+      }
       if(el && el.getAttribute && el.getAttribute('data-f') === 'text'){
         F.text = el.value; rerender();
       }
     });
     document.addEventListener('click', function(ev){
+      var mt = ev.target.closest ? ev.target.closest('[data-msel-toggle],[data-msel-clear]') : null;
+      if(mt){
+        var mb = mt.closest('[data-msel="projects"]');
+        if(mt.hasAttribute('data-msel-toggle')){
+          var menu = mb.querySelector('.msel-menu');
+          var willOpen = menu.hidden;
+          $$('.msel-menu').forEach(function(m){ m.hidden = true; });
+          menu.hidden = !willOpen;
+          return;
+        }
+        if(mt.hasAttribute('data-msel-clear')){
+          F.projectIds = [];
+          $$('.msel-q').forEach(function(q){ q.value = ''; });
+          $$('.msel-opt').forEach(function(o){ o.hidden = false; });
+          syncFilters(); rerender();
+          return;
+        }
+      }
+      if(!ev.target.closest || !ev.target.closest('[data-msel="projects"]')){
+        $$('.msel-menu').forEach(function(m){ m.hidden = true; });
+      }
       var t = ev.target.closest ? ev.target.closest('[data-shift],[data-edit],[data-del],[data-img],[data-file],[data-prem],[data-rename],[data-delproj],[data-addcat],[data-delcat]') : null;
       if(!t) return;
       if(t.hasAttribute('data-shift')){ shiftPeriod(t.getAttribute('data-shift'), +t.getAttribute('data-n')); return; }
@@ -1998,7 +2087,9 @@
     });
 
     $('#qClear').addEventListener('click', function(){
-      F.projectId = ''; F.category = ''; F.status = ''; F.text = ''; F.mode = ''; F.from = ''; F.to = '';
+      F.projectIds = []; F.category = ''; F.status = ''; F.text = ''; F.mode = ''; F.from = ''; F.to = '';
+      $$('.msel-q').forEach(function(q){ q.value = ''; });
+      $$('.msel-opt').forEach(function(o){ o.hidden = false; });
       syncFilters(); renderLog(); toast('الفلتر اتمسح');
     });
     $('#qPrint').addEventListener('click', printLog);
